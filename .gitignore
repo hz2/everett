@@ -4,3 +4,4 @@ result-*
 *.snap.new
 /coverage/
 .direnv/
+.claude/
