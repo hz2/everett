@@ -1,0 +1,7 @@
+/target
+.venv
+__pycache__/
+*.pyc
+.pytest_cache/
+python/everett_quantum/*.so
+python/everett_quantum/*.pyd

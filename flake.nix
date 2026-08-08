@@ -132,6 +132,29 @@
           '';
         };
 
+        # `nix develop .#python` - python3 + maturin, for the everett-py PyO3
+        # bindings (a separate, non-workspace crate under ./everett-py).
+        devShells.python = pkgs.mkShell {
+          buildInputs = [
+            stableToolchain
+            pkgs.python3
+            pkgs.maturin
+          ];
+          # pip-installed manylinux wheels (numpy, ...) expect libstdc++/libz at
+          # standard paths; NixOS has none unless explicitly added here. Harmless
+          # on FHS distros (CI), where it just adds a redundant search path.
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
+            pkgs.stdenv.cc.cc.lib
+            pkgs.zlib
+          ];
+          shellHook = ''
+            echo "everett-py shell (python3 + maturin)"
+            echo "  cd everett-py"
+            echo "  python3 -m venv .venv && source .venv/bin/activate"
+            echo "  pip install -e '.[test]' && pytest"
+          '';
+        };
+
         formatter = treefmtEval.config.build.wrapper;
       }
     );

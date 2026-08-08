@@ -135,6 +135,26 @@ impl Gate1 {
         Self::new(ONE, ZERO, ZERO, Complex64::expi(lambda))
     }
 
+    /// The `OpenQASM` universal single-qubit gate `U(theta, phi, lambda)`:
+    ///
+    /// ```text
+    /// [ cos(theta/2)         -e^{i*lambda} sin(theta/2)      ]
+    /// [ e^{i*phi} sin(theta/2)  e^{i*(phi+lambda)} cos(theta/2) ]
+    /// ```
+    ///
+    /// This is the same convention as Qiskit's `U`/`u3` gate; every other
+    /// named single-qubit gate in this module is a special case of it.
+    #[must_use]
+    pub fn u(theta: f64, phi: f64, lambda: f64) -> Self {
+        let (s, co) = (theta / 2.0).sin_cos();
+        Self::new(
+            c(co, 0.0),
+            Complex64::expi(lambda) * -s,
+            Complex64::expi(phi) * s,
+            Complex64::expi(phi + lambda) * co,
+        )
+    }
+
     /// Returns the conjugate transpose `U^dagger`, the inverse of a unitary.
     #[must_use]
     pub fn adjoint(&self) -> Self {
@@ -339,6 +359,34 @@ mod tests {
             rz.m[3] * Complex64::I,
         );
         assert!(adjusted.compose(&z.adjoint()).is_identity(1e-12));
+    }
+
+    #[test]
+    fn u_is_identity_at_zero() {
+        assert!(Gate1::u(0.0, 0.0, 0.0).is_identity(1e-12));
+    }
+
+    #[test]
+    fn u_matches_x() {
+        let u = Gate1::u(std::f64::consts::PI, 0.0, std::f64::consts::PI);
+        assert!(u.compose(&Gate1::x().adjoint()).is_identity(1e-12));
+    }
+
+    #[test]
+    fn u_matches_h() {
+        let u = Gate1::u(std::f64::consts::FRAC_PI_2, 0.0, std::f64::consts::PI);
+        assert!(u.compose(&Gate1::h().adjoint()).is_identity(1e-12));
+    }
+
+    #[test]
+    fn u_with_zero_theta_matches_phase() {
+        let u = Gate1::u(0.0, 0.0, 0.9);
+        assert!(u.compose(&Gate1::phase(0.9).adjoint()).is_identity(1e-12));
+    }
+
+    #[test]
+    fn u_is_unitary_for_arbitrary_angles() {
+        assert!(Gate1::u(0.3, 1.1, -2.4).is_unitary(1e-12));
     }
 
     #[test]

@@ -34,3 +34,30 @@ cargo test --doc
 Or, with Nix, simply `nix flake check`. For changes to `src/kernel.rs`, also
 run `nix develop .#miri --command cargo miri test miri_` and
 `nix develop .#kani --command cargo kani`.
+
+## everett-py
+
+The PyO3 bindings in `everett-py/` are a separate, non-workspace crate (its
+`Cargo.toml` depends on `everett` via `path = ".."`) so the core crate above
+never gains a runtime dependency. Work on it inside `nix develop .#python`:
+
+```sh
+cd everett-py
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[test]"
+pytest
+```
+
+Run `cargo fmt` / `cargo clippy --all-targets -- -D warnings` against
+`everett-py/Cargo.toml` same as the core crate before pushing.
+
+## cirq-everett
+
+`cirq-everett/` is pure Python (a `cirq.Sampler` backed by `everett-py`), also
+worked on inside `nix develop .#python`:
+
+```sh
+pip install -e everett-py
+pip install -e "cirq-everett[test]"
+pytest cirq-everett/tests
+```

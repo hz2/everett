@@ -65,9 +65,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   measurement forms, arbitrary register names, and skips gate definitions and
   unsupported statements (`reset`, `barrier`). Round-trip is property-tested
   through the statevector backend (fidelity 1).
+- Python bindings via PyO3 in the new `everett-py` crate (`pip install
+  everett-quantum`, `import everett_quantum`; the `everett` name was already
+  taken on PyPI by an unrelated package): expose `Circuit`, `Gate1`/`Gate2`,
+  `State`, `DensityMatrix`, `NoiseModel`/`Channel`, `PauliString`, and all three
+  backends, with amplitude and density-matrix data as numpy `complex128`
+  arrays. `everett-py` is a separate, non-workspace crate depending on `everett`
+  by path, so the core crate's zero-runtime-dependency guarantee is unaffected.
 
-### Planned (future work)
+- `cirq-everett`: a `cirq.Sampler`/`cirq.SimulatesFinalState`/
+  `cirq.SimulatesAmplitudes` backend (`EverettSimulator`) that runs Cirq
+  circuits on everett's statevector backend, following the `cirq-ionq`/
+  `qsimcirq` integration pattern. Translates Cirq circuits gate-by-gate (named
+  fast paths for the common gate set, an exact-unitary escape hatch via
+  `cirq.unitary` for arbitrary 1-/2-qubit gates, and `cirq.decompose` for
+  larger ones such as Toffoli), and is cross-validated against
+  `cirq.Simulator` on asymmetric circuits, GHZ states, measurement sampling
+  (including invert masks and repeated measurement keys), and amplitude
+  queries.
 
-- Python bindings via PyO3 (`pip install everett`): expose `Circuit`, `NoiseModel`,
-  and all backends with numpy amplitude arrays. Zero runtime-dep constraint is
-  preserved (PyO3 is a build dependency only).
+- OpenQASM 3 parser support for the constructs real Qiskit/qe-compiler exports
+  use that the stdgates.inc-only reader previously rejected: the builtin
+  universal gate `U(theta,phi,lambda)` (new `Gate1::u`, plus `u`/`u3` aliases),
+  physical-qubit operands (`$n`, no declaration needed; register size is
+  inferred from the highest index referenced), and scalar `bit` declarations
+  (`bit c0;`, referenced later by bare name). All three compose in a single
+  program (a `qe_compiler_style_hardware_circuit` test exercises them together)
+  and are covered by a new `tests/qasm_corpus.rs` corpus.

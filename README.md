@@ -54,6 +54,43 @@ via `NoiseModel`, applied through `DensityMatrixBackend`.
 coding, quantum Fourier transform, phase estimation, and Hamiltonian simulation
 via Trotterization.
 
+## Python bindings
+
+[`everett-py`](everett-py/) is a PyO3 extension exposing `Circuit`, all three
+backends, `NoiseModel`, and amplitude/density-matrix data as numpy `complex128`
+arrays. It is a separate crate depending on `everett` by path, so the core
+crate above keeps its zero-runtime-dependency guarantee.
+
+```python
+from everett_quantum import Circuit, StateVectorBackend
+
+c = Circuit(2)
+c.h(0).cnot(0, 1)
+
+exec = StateVectorBackend.run(c)
+print(exec.state.amplitudes)  # numpy complex128 array
+```
+
+See [`everett-py/README.md`](everett-py/README.md) for installation and the
+full API.
+
+## Cirq backend
+
+[`cirq-everett`](cirq-everett/) plugs everett into
+[Cirq](https://github.com/quantumlib/Cirq) as a `cirq.Sampler`/`Simulator`,
+the same pattern `cirq-ionq` and `qsimcirq` use:
+
+```python
+import cirq
+from cirq_everett import EverettSimulator
+
+q0, q1 = cirq.LineQubit.range(2)
+circuit = cirq.Circuit(cirq.H(q0), cirq.CNOT(q0, q1), cirq.measure(q0, q1, key="m"))
+result = EverettSimulator().run(circuit, repetitions=100)
+```
+
+See [`cirq-everett/README.md`](cirq-everett/README.md) for details.
+
 ## Optional: parallelism
 
 Gate application can be parallelized across amplitude chunks with
@@ -75,6 +112,7 @@ nix flake check        # build, clippy, fmt, tests, doctests
 
 nix develop .#miri     # nightly + miri
 nix develop .#kani     # kani bounded formal verification
+nix develop .#python   # python3 + maturin, for everett-py
 ```
 
 Without Nix, a standard `cargo` toolchain (1.85+) works for everything except

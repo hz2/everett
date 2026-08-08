@@ -1,0 +1,11 @@
+README.md
+pyproject.toml
+cirq_everett/__init__.py
+cirq_everett/_translate.py
+cirq_everett/simulator.py
+cirq_everett.egg-info/PKG-INFO
+cirq_everett.egg-info/SOURCES.txt
+cirq_everett.egg-info/dependency_links.txt
+cirq_everett.egg-info/requires.txt
+cirq_everett.egg-info/top_level.txt
+tests/test_simulator.py

@@ -129,6 +129,7 @@ pub fn lookup_gate_1q(name: &str, args: &[f64]) -> Result<Gate1> {
         ("ry", 1) => Ok(Gate1::ry(args[0])),
         ("rz", 1) => Ok(Gate1::rz(args[0])),
         ("p" | "phase", 1) => Ok(Gate1::phase(args[0])),
+        ("U" | "u" | "u3", 3) => Ok(Gate1::u(args[0], args[1], args[2])),
         (n, _) => Err(err(format!("unknown single-qubit gate '{n}'"))),
     }
 }

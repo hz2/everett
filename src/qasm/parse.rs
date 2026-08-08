@@ -40,6 +40,7 @@ enum Tok<'s> {
     Plus,
     Minus,
     At,
+    Dollar,
     Eof,
 }
 
@@ -151,6 +152,7 @@ impl<'s> Lexer<'s> {
             '+' => Some(Tok::Plus),
             '-' => Some(Tok::Minus),
             '@' => Some(Tok::At),
+            '$' => Some(Tok::Dollar),
             _ => None,
         };
         if let Some(tok) = single {
@@ -225,11 +227,19 @@ impl<'s> Lexer<'s> {
     }
 }
 
-// parser over the lexer token stream. operands accept any register identifier,
-// so the declared register names need not be tracked.
+// parser over the lexer token stream. array-register operands accept any
+// register identifier without tracking its name (all registers share one flat
+// index space); scalar `bit` declarations are the exception, since a bare
+// reference like `c0` carries no explicit index and so needs a name -> index
+// lookup (`scalar_bits`, populated as each scalar declaration is parsed).
 struct Parser<'s> {
     lex: Lexer<'s>,
     peek: Option<(Tok<'s>, usize, usize)>,
+    scalar_bits: std::collections::HashMap<&'s str, usize>,
+    next_classical_bit: usize,
+    // highest `$n` physical-qubit index referenced; physical qubits need no
+    // declaration, so the qubit count is inferred from usage when present.
+    max_physical_qubit: Option<usize>,
 }
 
 impl<'s> Parser<'s> {
@@ -237,6 +247,9 @@ impl<'s> Parser<'s> {
         Self {
             lex: Lexer::new(src),
             peek: None,
+            scalar_bits: std::collections::HashMap::new(),
+            next_classical_bit: 0,
+            max_physical_qubit: None,
         }
     }
 
@@ -303,7 +316,6 @@ impl<'s> Parser<'s> {
 
     pub fn parse_program(&mut self) -> Result<Circuit> {
         let mut num_qubits = 0usize;
-        let mut num_classical = 0usize;
         let mut ops: Vec<Op> = Vec::new();
 
         // optional version line
@@ -332,7 +344,7 @@ impl<'s> Parser<'s> {
             match self.peek_tok() {
                 Tok::Eof => break,
                 Tok::KwQubit => num_qubits = self.parse_qubit_decl()?,
-                Tok::KwBit => num_classical = self.parse_bit_decl()?,
+                Tok::KwBit => self.parse_bit_decl()?,
                 Tok::KwGate => {
                     // skip gate definition: consume up to '{', then the body.
                     self.consume(); // 'gate'
@@ -342,14 +354,17 @@ impl<'s> Parser<'s> {
                     self.skip_brace_block()?;
                 }
                 _ => {
-                    if let Some(op) = self.parse_statement(num_qubits, num_classical)? {
+                    if let Some(op) = self.parse_statement()? {
                         ops.push(op);
                     }
                 }
             }
         }
 
-        let mut c = Circuit::with_classical(num_qubits, num_classical);
+        // physical qubits ($n) need no declaration, so fold their usage into
+        // the qubit count inferred from any explicit `qubit[n]` declaration.
+        let num_qubits = num_qubits.max(self.max_physical_qubit.map_or(0, |m| m + 1));
+        let mut c = Circuit::with_classical(num_qubits, self.next_classical_bit);
         for op in ops {
             c.push_op(op);
         }
@@ -369,16 +384,28 @@ impl<'s> Parser<'s> {
         Ok(n)
     }
 
-    fn parse_bit_decl(&mut self) -> Result<usize> {
+    // `bit[n] name;` (array) or `bit name;` (scalar: exactly one classical
+    // bit, referenced later by bare name rather than `name[i]`).
+    fn parse_bit_decl(&mut self) -> Result<()> {
         self.consume(); // 'bit'
-        self.expect_lbrack()?;
-        let n = self.parse_int()?;
-        self.expect_rbrack()?;
-        if !matches!(self.consume().0, Tok::Ident(_)) {
-            return Err(self.err("expected classical register name"));
+        if *self.peek_tok() == Tok::LBrack {
+            self.consume(); // '['
+            let n = self.parse_int()?;
+            self.expect_rbrack()?;
+            if !matches!(self.consume().0, Tok::Ident(_)) {
+                return Err(self.err("expected classical register name"));
+            }
+            self.expect_semi()?;
+            self.next_classical_bit += n;
+        } else {
+            let Tok::Ident(name) = self.consume().0 else {
+                return Err(self.err("expected classical bit name"));
+            };
+            self.expect_semi()?;
+            self.scalar_bits.insert(name, self.next_classical_bit);
+            self.next_classical_bit += 1;
         }
-        self.expect_semi()?;
-        Ok(n)
+        Ok(())
     }
 
     fn expect_lbrack(&mut self) -> Result<()> {
@@ -410,7 +437,7 @@ impl<'s> Parser<'s> {
 
     /// Parse one statement; returns `None` for skippable constructs (reset,
     /// barrier, empty).
-    fn parse_statement(&mut self, _num_qubits: usize, _num_classical: usize) -> Result<Option<Op>> {
+    fn parse_statement(&mut self) -> Result<Option<Op>> {
         match self.peek_tok() {
             Tok::Semi => {
                 self.consume();
@@ -448,7 +475,11 @@ impl<'s> Parser<'s> {
                 // we handle this by trying to detect the pattern
                 // look ahead: consume ident, then peek
                 self.consume(); // consume the ident
-                match self.peek_tok() {
+                // clone the peeked token so this arm can freely borrow `self`
+                // again below (a guard referencing `self.scalar_bits` can't
+                // run while `self.peek_tok()`'s `&mut self` borrow is live).
+                let next = self.peek_tok().clone();
+                match next {
                     Tok::LBrack => {
                         // could be c[i] = measure q[j];
                         self.consume(); // '['
@@ -468,10 +499,22 @@ impl<'s> Parser<'s> {
                             _ => Err(self.err("unexpected token after register index")),
                         }
                     }
-                    Tok::LParen | Tok::Ident(_) | Tok::Semi | Tok::Comma => {
+                    Tok::LParen | Tok::Ident(_) | Tok::Dollar | Tok::Semi | Tok::Comma => {
                         // gate call: name already consumed, reconstruct
                         let op = self.parse_gate_call_after_name(name)?;
                         Ok(Some(op))
+                    }
+                    // scalar_name = measure ...  (no brackets: a declared scalar bit)
+                    Tok::Eq if self.scalar_bits.contains_key(name) => {
+                        let idx = self.scalar_bits[name];
+                        self.consume(); // '='
+                        match self.peek_tok() {
+                            Tok::KwMeasure => {
+                                let op = self.parse_measure_assign(idx)?;
+                                Ok(Some(op))
+                            }
+                            _ => Err(self.err("expected 'measure' after '='")),
+                        }
                     }
                     _ => Err(self.err("unexpected token in statement")),
                 }
@@ -529,14 +572,7 @@ impl<'s> Parser<'s> {
             Tok::LParen => {}
             _ => return Err(self.err("expected '(' after 'if'")),
         }
-        // consume 'c' or bit_reg name
-        match self.consume().0 {
-            Tok::Ident(_) => {}
-            _ => return Err(self.err("expected classical register in if condition")),
-        }
-        self.expect_lbrack()?;
-        let bit = self.parse_int()?;
-        self.expect_rbrack()?;
+        let bit = self.parse_cbit_index()?;
         // == 1
         match self.consume().0 {
             Tok::EqEq => {}
@@ -558,7 +594,7 @@ impl<'s> Parser<'s> {
         }
         // inner statement
         let inner = self
-            .parse_statement(0, 0)?
+            .parse_statement()?
             .ok_or_else(|| self.err("expected statement in if body"))?;
         Ok(Op::IfClassic {
             bit: ClassicalBit(bit),
@@ -691,9 +727,8 @@ impl<'s> Parser<'s> {
         let mut out = vec![];
         loop {
             match self.peek_tok() {
-                Tok::Ident(_) => {
-                    self.consume(); // register name
-                    let idx = self.parse_index()?;
+                Tok::Ident(_) | Tok::Dollar => {
+                    let idx = self.parse_qubit_operand()?;
                     out.push(idx);
                 }
                 Tok::Comma => {
@@ -712,25 +747,45 @@ impl<'s> Parser<'s> {
         Ok(i)
     }
 
-    fn parse_qubit_index(&mut self) -> Result<usize> {
-        // consume register name then [i]
-        match self.peek_tok() {
-            Tok::Ident(_) => {
-                self.consume();
+    // a qubit operand: either `$n` (a physical qubit; needs no declaration,
+    // so its use alone establishes the register is at least n+1 qubits wide)
+    // or `ident[i]` (an index into a declared register).
+    fn parse_qubit_operand(&mut self) -> Result<usize> {
+        if *self.peek_tok() == Tok::Dollar {
+            self.consume(); // '$'
+            let n = self.parse_int()?;
+            self.max_physical_qubit = Some(self.max_physical_qubit.map_or(n, |m| m.max(n)));
+            Ok(n)
+        } else {
+            match self.peek_tok() {
+                Tok::Ident(_) => {
+                    self.consume();
+                }
+                _ => return Err(self.err("expected a qubit operand ('$n' or a register name)")),
             }
-            _ => return Err(self.err("expected qubit register name")),
+            self.parse_index()
         }
-        self.parse_index()
     }
 
+    // kept as a separate name at call sites for readability; measure's qubit
+    // operand uses the same grammar as any other qubit operand.
+    fn parse_qubit_index(&mut self) -> Result<usize> {
+        self.parse_qubit_operand()
+    }
+
+    // a classical-bit operand: either a declared scalar bit, referenced by
+    // bare name (`c0`), or `ident[i]` (an index into a declared register).
     fn parse_cbit_index(&mut self) -> Result<usize> {
-        match self.peek_tok() {
-            Tok::Ident(_) => {
-                self.consume();
-            }
-            _ => return Err(self.err("expected classical register name")),
+        let Tok::Ident(name) = self.consume().0 else {
+            return Err(self.err("expected classical register name"));
+        };
+        if *self.peek_tok() == Tok::LBrack {
+            self.parse_index()
+        } else if let Some(&idx) = self.scalar_bits.get(name) {
+            Ok(idx)
+        } else {
+            Err(self.err("expected '[' after classical register name, or a declared scalar bit"))
         }
-        self.parse_index()
     }
 
     /// Minimal expression parser for angle arguments.
