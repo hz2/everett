@@ -1,4 +1,6 @@
 /target
+/demo/target
+/demo/site
 result
 result-*
 *.snap.new
