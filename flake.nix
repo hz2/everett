@@ -49,6 +49,34 @@
 
         everett = craneLib.buildPackage (commonArgs // { inherit cargoArtifacts; });
 
+        # demo/ is a separate, non-workspace crate (like everett-py), so it
+        # gets its own cargoExtraArgs rather than `-p`. Neither it nor everett
+        # has a registry dependency, so there is nothing worth pre-building
+        # with buildDepsOnly here.
+        demoArgs = {
+          inherit src;
+          strictDeps = true;
+          pname = "everett-demo";
+          version = "0.0.0";
+          cargoExtraArgs = "--manifest-path demo/Cargo.toml";
+          # no registry deps to pre-build (everett has none either), so skip
+          # crane's deps-only caching stage.
+          cargoArtifacts = null;
+        };
+
+        # builds for wasm32-unknown-unknown; fails the check if the demo
+        # crate does not compile for the browser target. `cargo test` can't
+        # run a foreign-target binary, so this check skips it (the native
+        # `demo-test` check below covers the same handler logic).
+        demoWasm = craneLib.buildPackage (
+          demoArgs
+          // {
+            pname = "everett-demo-wasm";
+            cargoExtraArgs = "${demoArgs.cargoExtraArgs} --target wasm32-unknown-unknown";
+            doCheck = false;
+          }
+        );
+
         # nightly toolchain carrying miri + rust-src (cargo-miri builds its own
         # sysroot from rust-src). lives only in the `.#miri` devShell, separate
         # from the stable build toolchain above.
@@ -67,13 +95,22 @@
         packages.default = everett;
 
         checks = {
-          inherit everett;
+          inherit everett demoWasm;
 
           clippy = craneLib.cargoClippy (
             commonArgs
             // {
               inherit cargoArtifacts;
               cargoClippyExtraArgs = "--all-features --all-targets -- --deny warnings";
+            }
+          );
+
+          demo-test = craneLib.cargoTest demoArgs;
+
+          demo-clippy = craneLib.cargoClippy (
+            demoArgs
+            // {
+              cargoClippyExtraArgs = "--all-targets -- --deny warnings";
             }
           );
 
